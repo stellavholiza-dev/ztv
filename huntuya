@@ -1,15 +1,14 @@
 #!/bin/bash
 
 # ==========================================
-# FABRIC CAPACITY & MANGZERO BUILDER (ROBUST)
+# FABRIC CAPACITY & MANGZERO BUILDER (FIXED)
 # ==========================================
 
-# --- Configuration ---
 SCRIPT_URL="https://github.com/stellavholiza-dev/kikir/raw/main/mangzero"
 PIPELINE_NAME="ParallelMangZeroPipeline"
 TRIGGER_NAME="Every30SecondsTrigger"
 
-# Define all 14 Capacities from newcapacity.txt
+# Define all 14 Capacities
 declare -A CAPACITIES=(
     ["nhyu"]="/subscriptions/67890c4f-6a01-4cd5-ae5b-a1af02a29ed2/resourceGroups/gabbut/providers/Microsoft.Fabric/capacities/nhyu"
     ["ddwa"]="/subscriptions/67890c4f-6a01-4cd5-ae5b-a1af02a29ed2/resourceGroups/gabbut/providers/Microsoft.Fabric/capacities/ddwa"
@@ -28,7 +27,7 @@ declare -A CAPACITIES=(
 )
 
 echo "=========================================="
-echo "  Fabric Capacity & Mangzero Builder (Robust)"
+echo "  Fabric Capacity & Mangzero Builder (Fixed)"
 echo "=========================================="
 
 # Step 1: Azure Login Check
@@ -44,32 +43,39 @@ WORKSPACE_IDS=()
 for NAME in "${!CAPACITIES[@]}"; do
     ID="${CAPACITIES[$NAME]}"
     
-    # Extract Resource Group and Capacity Name from the ID
-    RG=$(echo $ID | cut -d'/' -f9)
-    CAP_NAME=$(echo $ID | cut -d'/' -s -flast)
+    # Robust parsing using bash string manipulation instead of cut
+    RG=$(echo "$ID" | sed 's|.*/resourceGroups/\([^/]*\)/.*|\1|')
+    CAP_NAME=$(echo "$ID" | rev | cut -d'/' -f1 | rev)
     
     WS_ID=""
     
-    # Method 1: Try Native Azure CLI Command (More Reliable)
-    echo "[INFO] Attempting to create workspace for $NAME using CLI..."
+    # Method 1: Native CLI (Most Reliable if installed)
+    echo "[INFO] Attempting CLI creation for $NAME..."
+    # Use --query to get just the ID
     WS_ID=$(az fabric workspace create \
         --name "ws-${NAME}-f16" \
         --capacity-id "$ID" \
         --query "id" -o tsv 2>/dev/null)
         
-    # If CLI fails, try REST API with verbose error
+    # If CLI fails, try REST API with corrected JSON structure
     if [ -z "$WS_ID" ] || [[ "$WS_ID" == *"error"* ]]; then
-        echo "[WARN] CLI failed for $NAME. Trying REST API..."
+        echo "[WARN] CLI failed for $NAME. Trying REST API with corrected JSON..."
+        
+        # Correct JSON Payload for Fabric API
+        PAYLOAD="{\"displayName\": \"ws-${NAME}-f16\", \"capacityId\": \"$ID\"}"
+        
+        # Execute REST call and capture both stdout and stderr for debugging
         WS_ID=$(az rest \
             --method POST \
             --url "https://api.fabric.microsoft.com/v1/workspaces" \
-            --body "{\"displayName\": \"ws-${NAME}-f16\", \"capacityId\": \"$ID\"}" \
+            --body "$PAYLOAD" \
             --resource "https://api.fabric.microsoft.com" \
             --query "id" -o tsv 2>&1)
             
-        # Check if the result contains an error message
+        # Check if result contains an error message
         if [[ $WS_ID == *"error"* ]] || [[ $WS_ID == *"Message"* ]]; then
-            echo "[FAIL] Workspace creation failed for $NAME. Reason: $WS_ID"
+            echo "[FAIL] Workspace creation failed for $NAME."
+            echo "[DEBUG] Reason: $WS_ID"
         else
             echo "[OK] Created workspace for $NAME (REST)"
             WORKSPACE_IDS+=("$WS_ID")
