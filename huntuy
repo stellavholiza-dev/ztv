@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # ==========================================
-# FABRIC CAPACITY & MANGZERO PIPELINE BUILDER
+# FABRIC CAPACITY & MANGZERO BUILDER (ROBUST)
 # ==========================================
 
 # --- Configuration ---
@@ -28,7 +28,7 @@ declare -A CAPACITIES=(
 )
 
 echo "=========================================="
-echo "  Fabric Capacity & Mangzero Builder"
+echo "  Fabric Capacity & Mangzero Builder (Robust)"
 echo "=========================================="
 
 # Step 1: Azure Login Check
@@ -43,23 +43,46 @@ WORKSPACE_IDS=()
 
 for NAME in "${!CAPACITIES[@]}"; do
     ID="${CAPACITIES[$NAME]}"
-    WS_ID=$(az rest \
-        --method POST \
-        --url "https://api.fabric.microsoft.com/v1/workspaces" \
-        --body "{\"displayName\": \"ws-${NAME}-f16\", \"capacityId\": \"$ID\"}" \
-        --resource "https://api.fabric.microsoft.com" \
-        --query "id" -o tsv 2>/dev/null)
     
-    if [ -n "$WS_ID" ]; then
-        WORKSPACE_IDS+=("$WS_ID")
-        echo "[OK] Created workspace for $NAME"
+    # Extract Resource Group and Capacity Name from the ID
+    RG=$(echo $ID | cut -d'/' -f9)
+    CAP_NAME=$(echo $ID | cut -d'/' -s -flast)
+    
+    WS_ID=""
+    
+    # Method 1: Try Native Azure CLI Command (More Reliable)
+    echo "[INFO] Attempting to create workspace for $NAME using CLI..."
+    WS_ID=$(az fabric workspace create \
+        --name "ws-${NAME}-f16" \
+        --capacity-id "$ID" \
+        --query "id" -o tsv 2>/dev/null)
+        
+    # If CLI fails, try REST API with verbose error
+    if [ -z "$WS_ID" ] || [[ "$WS_ID" == *"error"* ]]; then
+        echo "[WARN] CLI failed for $NAME. Trying REST API..."
+        WS_ID=$(az rest \
+            --method POST \
+            --url "https://api.fabric.microsoft.com/v1/workspaces" \
+            --body "{\"displayName\": \"ws-${NAME}-f16\", \"capacityId\": \"$ID\"}" \
+            --resource "https://api.fabric.microsoft.com" \
+            --query "id" -o tsv 2>&1)
+            
+        # Check if the result contains an error message
+        if [[ $WS_ID == *"error"* ]] || [[ $WS_ID == *"Message"* ]]; then
+            echo "[FAIL] Workspace creation failed for $NAME. Reason: $WS_ID"
+        else
+            echo "[OK] Created workspace for $NAME (REST)"
+            WORKSPACE_IDS+=("$WS_ID")
+            continue
+        fi
     else
-        echo "[FAIL] Failed to create workspace for $NAME"
+        echo "[OK] Created workspace for $NAME (CLI)"
+        WORKSPACE_IDS+=("$WS_ID")
     fi
 done
 
 if [ ${#WORKSPACE_IDS[@]} -eq 0 ]; then
-    echo "[ERROR] No workspaces created. Exiting."
+    echo "[ERROR] No workspaces created. Please check your permissions (Fabric Contributor role required)."
     exit 1
 fi
 
